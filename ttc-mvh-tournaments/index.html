@@ -389,6 +389,25 @@ table.st tr.moved{animation:climb .55s var(--ease) both}
 .set input:disabled{background:var(--paper);color:var(--ink-3);border-color:var(--rule)}
 .set input.bad{border-color:var(--bad);background:#F8EAE8}
 .set .x{text-align:center;color:var(--ink-3);font-size:.85em}
+.pad{direction:ltr;display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:4px 0 12px;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.pad button{min-height:58px;font-size:26px;font-weight:800;font-variant-numeric:tabular-nums;border-radius:12px;padding:0}
+.pad button[data-k=next]{background:var(--act);color:#fff;font-size:19px}
+.pad button:active{transform:scale(.96)}
+@media (min-width:720px){
+  .modal:has(.pad){max-width:780px}
+  .entry:has(.pad){display:grid;grid-template-columns:1fr 250px;gap:20px;align-items:start}
+  .entry .pad{margin-top:16px}
+}
+.pad-chip{margin-inline-start:auto}
+.pad-chip.on{border-color:var(--act);color:var(--act)}
+/* כשמקלדת המערכת פתוחה: החלון יושב בחלק הגלוי שמעליה ונגלל בתוכו */
+.modal-bg{top:var(--vvt,0);bottom:auto;height:var(--vvh,100dvh)}
+.modal-bg.kb{align-items:flex-start;padding:8px}
+.modal-bg.kb .modal{max-height:100%;border-radius:16px;padding:12px 16px 16px;animation:none}
+.modal-bg.kb .hint,.modal-bg.kb details{display:none}
+.modal-bg.kb .names .setsw{font-size:24px}
+.modal-bg.kb .set input{min-height:46px;padding:6px 4px;font-size:24px}
+.modal-bg.kb .sets{gap:6px;margin:8px 0}
 .quick{display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin:10px 0}
 .quick button{font-size:.9em;padding:8px 13px;min-height:44px}
 
@@ -571,7 +590,7 @@ main{padding-left:max(var(--gut),env(safe-area-inset-left));padding-right:max(va
 /* ========================= STATE ========================= */
 const KEY='tenlishulchan.v1';
 // עדכון אוטומטי: מכשיר שמחזיק גרסה ישנה (אייקון במסך הבית, לשונית פתוחה) נטען מחדש לבד כשעולה גרסה חדשה, רק כשאין חלון פתוח
-const APP_VER='dc39f29';
+const APP_VER='ac9d276';
 let verTag=null;
 // קודם בודקים רק את הכותרות (כמה בתים); את הדף כולו (230KB) מורידים רק כשהוא באמת השתנה
 function checkUpdate(){if(document.querySelector('#modal .modal'))return;fetch(location.pathname,{method:'HEAD',cache:'no-store'}).then(r=>{const tag=r.headers.get('etag')||r.headers.get('last-modified');if(tag&&tag===verTag)return;verTag=tag;fullCheck()}).catch(()=>{})}
@@ -1371,8 +1390,8 @@ function openResult(mid){
   const cur=m.sets.slice();while(cur.length<bo)cur.push([null,null]);
   modal(`<h2>${esc(matchLabel(m))}${m.table?' · שולחן '+esc(m.table):''}</h2>
   <div class="names"><div>${esc(sideName(m,1))}<span class="setsw" id="swA">0</span></div><div></div><div>${esc(sideName(m,2))}<span class="setsw" id="swB">0</span></div></div>
-  <div class="quick"><span class="tiny">מהיר:</span><button onclick="quickFill('${ja(mid)}',0)">${esc(sideName(m,1))} ${need}:0</button><button onclick="quickFill('${ja(mid)}',1)">${esc(sideName(m,2))} ${need}:0</button></div>
-  <div class="sets" id="sets">${cur.map((s,i)=>`<div class="set"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" enterkeyhint="next" id="a${i}" value="${esc(s[0])}" data-i="${i}" data-side="0" placeholder="–"><span class="x">${i+1}</span><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" enterkeyhint="next" id="b${i}" value="${esc(s[1])}" data-i="${i}" data-side="1" placeholder="–"></div>`).join('')}</div>
+  <div class="quick"><span class="tiny">מהיר:</span><button onclick="quickFill('${ja(mid)}',0)">${esc(sideName(m,1))} ${need}:0</button><button onclick="quickFill('${ja(mid)}',1)">${esc(sideName(m,2))} ${need}:0</button>${padChip()}</div>
+  <div class="entry"><div class="sets" id="sets">${cur.map((s,i)=>`<div class="set"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" enterkeyhint="next" id="a${i}" value="${esc(s[0])}" data-i="${i}" data-side="0" placeholder="–"><span class="x">${i+1}</span><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" enterkeyhint="next" id="b${i}" value="${esc(s[1])}" data-i="${i}" data-side="1" placeholder="–"></div>`).join('')}</div>${padHTML()}</div>
   <div class="hint">מקלידים את הנקודות של המפסיד. הצד השני מתמלא לבד (11, או הפרש 2 אחרי 10).</div>
   <div id="resErr" class="err-box" style="display:none;margin-top:8px"></div>
   <div class="row" style="margin-top:16px"><button class="primary big" id="saveRes" onclick="saveResult('${ja(mid)}')">שמור ופנה שולחן</button>
@@ -1393,14 +1412,27 @@ function openResult(mid){
       if(v===null&&other.dataset.auto!=='0')other.value='';
       refreshSets(m);
       // אחרי מספר שלם עוברים למערכה הבאה
-      if(e.isTrusted!==false&&scoreDone(inp.value)){const n=document.getElementById('a'+(i+1));if(n&&!n.disabled)n.focus();else document.getElementById('saveRes').focus()}});
+      if((e.isTrusted!==false||e.pad)&&scoreDone(inp.value)){const n=document.getElementById('a'+(i+1));if(n&&!n.disabled)n.focus();else document.getElementById('saveRes').focus()}});
     inp.addEventListener('focus',()=>inp.select());
     inp.addEventListener('keydown',e=>{if(e.key==='Enter'){const i=+inp.dataset.i;const nxt=document.getElementById('a'+(i+1));if(nxt&&!nxt.disabled)nxt.focus();else document.getElementById('saveRes').click()}});
   });
-  refreshSets(m);
+  padInputs(box);refreshSets(m);
   // פוקוס מיד, בתוך הלחיצה על השולחן: באייפד המקלדת נפתחת רק כשהפוקוס קורה באותה לחיצה (לא אחרי setTimeout)
   {const f=[...box.querySelectorAll('input')].find(x=>!x.disabled&&x.value==='');(f||box.querySelector('input')).focus({preventScroll:true})}
 }
+// מקלדת מספרים בתוך החלון: באייפד אין מקלדת מספרים, ו-inputmode=numeric פותח מקלדת מלאה שמכסה את המערכות
+const TOUCH=matchMedia('(any-pointer:coarse)').matches;
+const padOn=()=>{try{return TOUCH&&localStorage.getItem('ttls-pad')==='1'}catch(e){return false}};
+function padToggle(){try{localStorage.setItem('ttls-pad',padOn()?'0':'1')}catch(e){}const mid=openMid;if(mid)openResult(mid)}
+function padChip(){return TOUCH?`<button type="button" class="pad-chip ${padOn()?'on':''}" onclick="padToggle()">${padOn()?'מקלדת רגילה':'לוח מספרים'}</button>`:''}
+function padHTML(){return padOn()?`<div class="pad" onpointerdown="padKey(event)">${[1,2,3,4,5,6,7,8,9].map(d=>`<button type="button" data-k="${d}">${d}</button>`).join('')}<button type="button" data-k="del" aria-label="מחק">⌫</button><button type="button" data-k="0">0</button><button type="button" data-k="next">הבא</button></div>`:''}
+// inputmode=none: בלי מקלדת המערכת; מקלדת חיצונית (Magic Keyboard) עדיין מקלידה כרגיל
+function padInputs(box){box.querySelectorAll('input').forEach(i=>i.addEventListener('focus',()=>setTimeout(()=>i.scrollIntoView({block:'nearest',behavior:'smooth'}),250)));if(!padOn())return;box.querySelectorAll('input').forEach(i=>{i.setAttribute('inputmode','none');i.addEventListener('focus',()=>{i._fresh=1})})}
+function padKey(e){const b=e.target.closest('button');if(!b)return;e.preventDefault();const k=b.dataset.k;const inp=document.activeElement;
+  if(!inp||inp.tagName!=='INPUT'||!inp.closest('.entry')){if(k==='next')document.getElementById('saveRes')?.click();return}
+  if(k==='next'){inp.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));return}
+  inp.value=k==='del'?inp.value.slice(0,-1):((inp._fresh?'':inp.value)+k).slice(0,2);inp._fresh=0;
+  const ev=new Event('input');ev.pad=1;inp.dispatchEvent(ev)}
 function readSets(m){const need=needSets(m);const bo=need*2-1;const sets=[];for(let i=0;i<bo;i++){const a=document.getElementById('a'+i),b=document.getElementById('b'+i);if(!a)break;if(a.value===''&&b.value==='')sets.push(null);else sets.push([+a.value,+b.value])}return sets}
 function refreshSets(m){
   const need=needSets(m);const sets=readSets(m);let a=0,b=0,err='';
@@ -1477,21 +1509,21 @@ function openPointResult(m){
   const sc=m.score||[null,null];
   modal(`<h2>${esc(matchLabel(m))}${m.table?' · שולחן '+esc(m.table):''}</h2>
   <div class="names"><div>${esc(sideName(m,1))}</div><div></div><div>${esc(sideName(m,2))}</div></div>
-  <div class="sets"><div class="set"><input type="number" inputmode="numeric" min="0" id="pa" value="${esc(sc[0])}" placeholder="–"><span class="x">:</span><input type="number" inputmode="numeric" min="0" id="pb" value="${esc(sc[1])}" placeholder="–"></div></div>
+  <div class="entry"><div class="sets" id="psets"><div class="set"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" id="pa" value="${esc(sc[0])}" placeholder="–"><span class="x">:</span><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" id="pb" value="${esc(sc[1])}" placeholder="–"></div></div>${padHTML()}</div>
   <div class="hint">משחק עד ${esc(tg)}, בהפרש 2. מקלידים את הנקודות של המפסיד — למנצח נכנס ${esc(tg)}.</div>
-  <div class="quick"><span class="tiny">מהיר:</span><button onclick="document.getElementById('pa').value=${Number(tg)};document.getElementById('pb').value=0;pRefresh('${ja(m.id)}')">${esc(sideName(m,1))} ${esc(tg)}:0</button><button onclick="document.getElementById('pb').value=${Number(tg)};document.getElementById('pa').value=0;pRefresh('${ja(m.id)}')">${esc(sideName(m,2))} ${esc(tg)}:0</button></div>
+  <div class="quick"><span class="tiny">מהיר:</span><button onclick="document.getElementById('pa').value=${Number(tg)};document.getElementById('pb').value=0;pRefresh('${ja(m.id)}')">${esc(sideName(m,1))} ${esc(tg)}:0</button><button onclick="document.getElementById('pb').value=${Number(tg)};document.getElementById('pa').value=0;pRefresh('${ja(m.id)}')">${esc(sideName(m,2))} ${esc(tg)}:0</button>${padChip()}</div>
   <div id="resErr" class="err-box" style="display:none;margin-top:8px"></div>
   <div class="row" style="margin-top:16px"><button class="primary big" id="saveRes" onclick="savePoint('${ja(m.id)}')">שמור ופנה שולחן</button><button class="ghost" onclick="closeModal()">סגור</button>
   ${m.status==='playing'?`<button onclick="backToQueue('${ja(m.id)}')">החזר לתור</button>`:''}</div>`);
   ['pa','pb'].forEach(id=>{const el=document.getElementById(id);
-    el.addEventListener('input',()=>{const other=document.getElementById(id==='pa'?'pb':'pa');const v=el.value===''?null:+el.value;
+    el.addEventListener('input',()=>{el.value=el.value.replace(/\D/g,'').slice(0,2);const other=document.getElementById(id==='pa'?'pb':'pa');const v=el.value===''?null:+el.value;
       // המנצח מגיע ל-tg; בשוויון tg-1 ממשיכים עד הפרש 2
       if(v!==null&&v>=0&&v!==tg)other.value=v<tg-1?tg:v===tg-1?v+2:v-2;
       else if(v===tg&&other.value!==''&&+other.value>=tg-1)other.value='';
       pRefresh(m.id)});
     el.addEventListener('focus',()=>el.select());
     el.addEventListener('keydown',e=>{if(e.key==='Enter')document.getElementById('saveRes').click()});});
-  openMid=m.id;pRefresh(m.id);setTimeout(()=>document.getElementById('pa').focus(),50);
+  padInputs(document.getElementById('psets'));openMid=m.id;pRefresh(m.id);setTimeout(()=>document.getElementById('pa').focus(),50);
 }
 function pRefresh(mid){
   const m=S.matches.find(x=>x.id===mid);const tg=m.target||(m.stage==='king'?S.settings.kingTarget:S.settings.target);
@@ -2438,7 +2470,9 @@ function pubBody(sc){
 function closePublic(){clearInterval(pubTimer);document.getElementById('public').innerHTML='';if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})}
 
 /* ========================= UI helpers ========================= */
-function modal(html){openMid=null;document.getElementById('modal').innerHTML=`<div class="modal-bg" onclick="if(event.target===this)closeModal()"><div class="modal">${html}</div></div>`}
+function modal(html){openMid=null;const kb=window.visualViewport&&visualViewport.height<innerHeight*0.8;document.getElementById('modal').innerHTML=`<div class="modal-bg${kb?' kb':''}" onclick="if(event.target===this)closeModal()"><div class="modal">${html}</div></div>`}
+// iPad: המקלדת לא מקטינה את המסך, רק את visualViewport — מצמידים את החלון לחלק הגלוי
+if(window.visualViewport){const vv=visualViewport,fit=()=>{const r=document.documentElement.style;r.setProperty('--vvh',vv.height+'px');r.setProperty('--vvt',vv.offsetTop+'px');document.querySelector('.modal-bg')?.classList.toggle('kb',vv.height<innerHeight*0.8)};vv.addEventListener('resize',fit);vv.addEventListener('scroll',fit);fit()}
 function closeModal(){openMid=null;document.getElementById('modal').innerHTML=''}
 let toastT=null;
 function toast(msg,action){const t=document.getElementById('toast');t.innerHTML=`<div class="toast"><span>${esc(msg)}</span>${action?`<button id="toastBtn">${action.label}</button>`:''}</div>`;if(action)document.getElementById('toastBtn').onclick=action.fn;clearTimeout(toastT);toastT=setTimeout(hideToast,action?10000:3000)}
