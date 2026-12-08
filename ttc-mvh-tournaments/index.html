@@ -590,7 +590,7 @@ main{padding-left:max(var(--gut),env(safe-area-inset-left));padding-right:max(va
 /* ========================= STATE ========================= */
 const KEY='tenlishulchan.v1';
 // עדכון אוטומטי: מכשיר שמחזיק גרסה ישנה (אייקון במסך הבית, לשונית פתוחה) נטען מחדש לבד כשעולה גרסה חדשה, רק כשאין חלון פתוח
-const APP_VER='7dc2566';
+const APP_VER='8b88bce';
 let verTag=null;
 // קודם בודקים רק את הכותרות (כמה בתים); את הדף כולו (230KB) מורידים רק כשהוא באמת השתנה
 function checkUpdate(){if(document.querySelector('#modal .modal'))return;fetch(location.pathname,{method:'HEAD',cache:'no-store'}).then(r=>{const tag=r.headers.get('etag')||r.headers.get('last-modified');if(tag&&tag===verTag)return;verTag=tag;fullCheck()}).catch(()=>{})}
@@ -719,7 +719,7 @@ function renderSetup(app){
     <div class="row">
       <label class="chip ${s.consolation?'on':''}"><input type="checkbox" ${s.consolation?'checked':''} ${locked?'disabled':''} onchange="S.settings.consolation=this.checked;commit()">נוקאאוט תחתון למי שלא עלה</label>
       ${s.mainPlace?'':`<label class="chip ${s.third?'on':''}"><input type="checkbox" ${s.third?'checked':''} ${locked?'disabled':''} onchange="S.settings.third=this.checked;commit()">משחק על מקום 3</label>`}
-      <label class="chip ${fullPlace()?'on':''}" title="מי שמפסיד בנוקאאוט, העליון או התחתון, ממשיך לשחק על מקומות עד שלכל אחד יש מקום סופי"><input type="checkbox" ${fullPlace()?'checked':''} ${koPlayed()?'disabled':''} onchange="setFullPlace(this.checked)">כולם משחקים עד דירוג סופי</label>
+      <label class="chip ${fullPlace()?'on':''}" title="מי שמפסיד בנוקאאוט, העליון או התחתון, ממשיך לשחק על מקומות עד שלכל אחד יש מקום סופי"><input type="checkbox" ${fullPlace()?'checked':''} ${koPlayed()&&fullPlace()?'disabled':''} onchange="setFullPlace(this.checked)">כולם משחקים עד דירוג סופי</label>
     </div>`:''}
     ${s.system==='swiss'?`<div class="grid2">
       <div><label>מספר סיבובים</label><input id="s_swr" type="number" min="3" max="${S.players.length>=4?Math.min(12,swissMaxRounds(S.players.length)):12}" value="${esc(s.swissRounds)}" ${locked?'disabled':''}><div class="hint">מומלץ ${suggestSwissRounds(S.players.length||16)} ל-${S.players.length||16} שחקנים${S.players.length>=4?`, לכל היותר ${swissMaxRounds(S.players.length)} (יותר מזה יש משחקים חוזרים)`:''}</div></div>
@@ -1903,8 +1903,21 @@ function pBase(b){return b==='cons'||b==='main'?0:+b.split(':')[1]}
 function isSub(b){return /^(cons|main):/.test(b||'')}
 // דירוג מלא: גם המפסידים בעליון ובתחתון ממשיכים לשחק על מקומות
 function fullPlace(){const s=S.settings;return !!s.mainPlace&&(!!s.consPlace||!s.consolation)}
+// תחרות שכבר באמצע: בונים את משחקי המקומות ומעבירים אליהם את התוצאות שכבר שוחקו
+function retrofitPlace(){if(!confirm('להוסיף משחקי מקומות כך שכולם ימשיכו לשחק עד דירוג סופי? תוצאות שכבר שוחקו נשמרות.'))return;
+  Object.assign(S.settings,{mainPlace:true,consPlace:true,consolation:true});S.brRounds=S.brRounds||{};
+  if(sys()==='groups-ko'&&!S.matches.some(m=>m.stage==='ko'&&isCons(m.bracket))){const adv=S.settings.advance,cons=[];
+    S.groups.filter(g=>g.pids.length>=2).forEach((g,gi)=>g.pids.forEach((_,pos)=>{if(pos>=adv)cons.push({pid:null,g:gi,gid:g.id,pos})}));
+    if(cons.length>=2)S.consRounds=buildBracket(cons,'cons')}
+  for(const f of ['main','cons']){const r=roundsOf(f);if(r>1&&!Object.keys(S.brRounds).some(k=>k.startsWith(f+':')))mkPlace(0,Math.pow(2,r),f)}
+  // משחק על מקום 3 שכבר קיים הופך למשחק של מקומות 3-4
+  const th=S.matches.find(m=>m.stage==='ko'&&m.third),m2=koAt('main:2',0,0);
+  if(th&&m2){S.matches.splice(S.matches.indexOf(m2),1);Object.assign(th,{bracket:'main:2',koRound:0,koIndex:0,third:false})}
+  S.settings.third=false;
+  S.matches.filter(m=>m.stage==='ko'&&(m.bracket==='main'||m.bracket==='cons')&&m.status==='done').sort((a,b)=>a.koRound-b.koRound).forEach(advanceKO);
+  logEv('נוספו משחקי מקומות: כולם משחקים עד דירוג סופי','ko');commit();autoDistribute()}
 function koPlayed(){return S.matches.some(m=>m.stage==='ko'&&(m.status==='playing'||(m.status==='done'&&!m.bye)))}
-function setFullPlace(v){if(koPlayed())return;Object.assign(S.settings,{mainPlace:v,consPlace:v},v?{consolation:true,third:false}:{});
+function setFullPlace(v){if(koPlayed()){if(v&&!fullPlace())retrofitPlace();return}Object.assign(S.settings,{mainPlace:v,consPlace:v},v?{consolation:true,third:false}:{});
   // העץ המוכן מראש נבנה מחדש לפי ההגדרה (אף משחק נוקאאוט עוד לא שוחק)
   if(sys()==='groups-ko'&&S.matches.some(m=>m.stage==='ko')){S.matches=S.matches.filter(m=>m.stage!=='ko');S.koRounds=0;S.consRounds=0;S.brRounds={};S.koSig=null}
   commit()}
@@ -1961,7 +1974,8 @@ function bracketTab(){
   const subs=Object.keys(S.brRounds||{}).filter(b=>isPlace(b)&&S.matches.some(m=>m.bracket===b&&(m.p1||m.p2))).sort((a,b)=>isCons(a)-isCons(b)||pBase(a)-pBase(b));
   const sub=b=>{const o=isCons(b)?consOff():0;return draw(b,roundsOf(b),`נוקאאוט ${isCons(b)?'תחתון':'עליון'} · מקומות ${pBase(b)+o+1}-${Math.min(pBase(b)+o+Math.pow(2,roundsOf(b)),S.players.length)}`)};
   const head=!S.koBuilt&&!S.koGo?`<div class="warn-box" style="margin-bottom:12px;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap"><span>העץ מתמלא לבד כשבית נגמר. המשחקים בו יעלו לשולחנות רק אחרי שתלחצי "מתחילים".</span><button class="primary" onclick="startKO()">מתחילים את הנוקאאוט</button></div>`:'';
-  return head+draw('main',S.koRounds,'עץ ראשי')+subs.filter(isMainP).map(sub).join('')+(S.consRounds?draw('cons',S.consRounds,'נוקאאוט תחתון'):'')+subs.filter(isCons).map(sub).join('');
+  const fp=sys()==='groups-ko'&&!fullPlace()&&canCompete()?`<div class="row" style="justify-content:flex-end;margin-bottom:8px"><button class="primary" onclick="setFullPlace(true)">כולם משחקים עד דירוג סופי</button></div>`:'';
+  return head+fp+draw('main',S.koRounds,'עץ ראשי')+subs.filter(isMainP).map(sub).join('')+(S.consRounds?draw('cons',S.consRounds,'נוקאאוט תחתון'):'')+subs.filter(isCons).map(sub).join('');
 }
 // לפני שהבתים נגמרים: מי בדרך לנוקאאוט העליון ומי לתחתון, לפי המצב הנוכחי בטבלאות
 function koPreview(){const adv=S.settings.advance;
