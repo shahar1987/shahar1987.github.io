@@ -590,7 +590,7 @@ main{padding-left:max(var(--gut),env(safe-area-inset-left));padding-right:max(va
 /* ========================= STATE ========================= */
 const KEY='tenlishulchan.v1';
 // עדכון אוטומטי: מכשיר שמחזיק גרסה ישנה (אייקון במסך הבית, לשונית פתוחה) נטען מחדש לבד כשעולה גרסה חדשה, רק כשאין חלון פתוח
-const APP_VER='8b88bce';
+const APP_VER='2c3029a';
 let verTag=null;
 // קודם בודקים רק את הכותרות (כמה בתים); את הדף כולו (230KB) מורידים רק כשהוא באמת השתנה
 function checkUpdate(){if(document.querySelector('#modal .modal'))return;fetch(location.pathname,{method:'HEAD',cache:'no-store'}).then(r=>{const tag=r.headers.get('etag')||r.headers.get('last-modified');if(tag&&tag===verTag)return;verTag=tag;fullCheck()}).catch(()=>{})}
@@ -2379,9 +2379,9 @@ window.addEventListener('offline',()=>setSync('offline'));
 window.addEventListener('beforeunload',e=>{if(syncState==='error'||syncState==='pending'||syncState==='saving'||syncState==='offline'){e.preventDefault();e.returnValue=''}});
 
 /* ---------- Connection diagnostics ---------- */
-const RULE_TEXT=`match /tournaments/{id} {\n  allow read: if isTeam() || canCompete();\n  allow create, update: if canCompete()\n    && request.resource.data.get('state', '') is string;\n  allow delete: if hasPerm('competitions');\n}`;
+const RULE_TEXT=`match /tournaments/{id} {\n  allow read: if canCompete();\n  allow create, update: if canCompete()\n    && request.resource.data.get('state', '') is string;\n  allow delete: if hasPerm('competitions');\n}`;
 // אותו היגיון כמו canCompete() בכללי Firestore ו-userPermissions() באפליקציית הנוכחות
-function canCompete(){if(!PROFILE)return false;const r=String(PROFILE.role||'').trim().toLowerCase();if(r==='admin')return true;if(Array.isArray(PROFILE.permissions))return PROFILE.permissions.includes('competitions');return r==='coach'||r==='viewer'}
+function canCompete(profile=PROFILE){if(!profile)return false;const r=String(profile.role||'').trim().toLowerCase();if(r==='admin')return true;if(!['coach','viewer','member'].includes(r))return false;if(Array.isArray(profile.permissions))return profile.permissions.includes('competitions');return r==='coach'||r==='viewer'}
 async function diagnostics(){
   modal('<h2>בדיקת שמירה בענן</h2><p class="muted">בודק…</p>');
   const rows=[];
@@ -2415,18 +2415,55 @@ async function diagnostics(){
 }
 async function deleteTournament(){const id=TID,name=S.settings.name||'ללא שם';if(!id)return;if(!confirm(`למחוק את "${name}"?`))return;if(!confirm('בטוח? המחיקה סופית.'))return;clearTimeout(cloudT);cloudT=null;try{await FB.deleteDoc(FB.doc(FB.db,'tournaments',id));pubOff(id);localStorage.removeItem(KEY+'.'+id);localStorage.removeItem(KEY+'.last');closeTournament(true);render();toast('התחרות נמחקה')}catch(e){toast('המחיקה נכשלה');scheduleCloud()}}
 /* import players from attendance app */
+function clubImportScope(profile){
+  if(!canCompete(profile))return 'none';
+  const role=String(profile.role||'').trim().toLowerCase();
+  const perms=Array.isArray(profile.permissions)?profile.permissions:[];
+  if(role==='admin'||(['coach','viewer'].includes(role)&&['reports','manageGroups'].some(k=>perms.includes(k))))return 'all';
+  return role==='coach'?'assigned':'none';
+}
+async function loadClubRoster(fb,userId){
+  if(!userId||fb.auth.currentUser?.uid!==userId)throw Object.assign(new Error('signed-out'),{code:'club-import-unavailable'});
+  // הרשאות מהשרת, לא מהמטמון: אין ייבוא של נתוני מועדון במצב לא מקוון.
+  const ud=await fb.getDocFromServer(fb.doc(fb.db,'users',userId));
+  const scope=clubImportScope(ud.exists()?ud.data():null);
+  if(scope==='none')throw Object.assign(new Error('no roster grant'),{code:'club-import-scope'});
+  const groupsRef=fb.collection(fb.db,'groups'),playersRef=fb.collection(fb.db,'players');
+  const gs=scope==='all'
+    ?[await fb.getDocsFromServer(groupsRef)]
+    :await Promise.all([
+        fb.getDocsFromServer(fb.query(groupsRef,fb.where('coachId','==',userId))),
+        fb.getDocsFromServer(fb.query(groupsRef,fb.where('coachIds','array-contains',userId)))
+      ]);
+  const groups=Object.create(null);
+  gs.flatMap(s=>s.docs).forEach(d=>groups[d.id]=d.data().name||'');
+  let reads=[];
+  if(scope==='all')reads=[fb.getDocsFromServer(playersRef)];
+  else {
+    const ids=Object.keys(groups);
+    // עד שמונה קבוצות לשאילתה (כללי Firestore בודקים גם את מסמך הקבוצה והמשתמש).
+    for(let i=0;i<ids.length;i+=8)reads.push(fb.getDocsFromServer(fb.query(playersRef,fb.where('groupId','in',ids.slice(i,i+8)))));
+  }
+  const snaps=await Promise.all(reads);
+  if(fb.auth.currentUser?.uid!==userId)throw Object.assign(new Error('session changed'),{code:'club-import-unavailable'});
+  // לא מחזיקים/מעבירים את כרטיס השחקן השלם: רק השדות הדרושים להגרלת התחרות.
+  const players=snaps.flatMap(s=>s.docs).flatMap(d=>{
+    const p=d.data();
+    if(p.deleted||p.isActive===false||typeof p.name!=='string'||!p.name.trim()||(scope==='assigned'&&!Object.hasOwn(groups,p.groupId)))return [];
+    return [{id:d.id,name:p.name,groupId:typeof p.groupId==='string'?p.groupId:''}];
+  }).sort((a,b)=>(groups[a.groupId]||'').localeCompare(groups[b.groupId]||'')||a.name.localeCompare(b.name));
+  return {groups,players};
+}
 async function importFromClub(){
   modal('<h2>ייבוא מאפליקציית הנוכחות</h2><p class="muted">טוען…</p>');
   try{
-    const [ps,gs]=await Promise.all([FB.getDocs(FB.collection(FB.db,'players')),FB.getDocs(FB.collection(FB.db,'groups'))]);
-    const groups={};gs.forEach(d=>groups[d.id]=d.data().name||'');
-    const players=ps.docs.map(d=>({id:d.id,...d.data()})).filter(p=>p.isActive!==false&&p.name).sort((a,b)=>(groups[a.groupId]||'').localeCompare(groups[b.groupId]||'')||a.name.localeCompare(b.name));
+    const {groups,players}=await loadClubRoster(FB,USER?.uid);
     const byG={};players.forEach(p=>(byG[groups[p.groupId]||'ללא קבוצה']=byG[groups[p.groupId]||'ללא קבוצה']||[]).push(p));
     modal(`<h2>ייבוא מאפליקציית הנוכחות</h2><p class="muted">סמנו את המשתתפים. שם הקבוצה נשמר כ"מועדון" — כך ההגרלה מפרידה חברי קבוצה לבתים שונים.</p>
     <div style="max-height:55vh;overflow:auto">${Object.entries(byG).map(([g,list])=>`<div style="margin-top:10px"><label class="chip" style="font-weight:700"><input type="checkbox" onchange="this.closest('div').querySelectorAll('.pi').forEach(c=>c.checked=this.checked)">${esc(g)} (${list.length})</label>
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${list.map(p=>`<label class="chip"><input type="checkbox" class="pi" value="${esc(p.id)}" data-name="${esc(p.name)}" data-club="${esc(g)}" ${hasName(p.name)?'checked disabled':''}>${esc(p.name)}</label>`).join('')}</div></div>`).join('')}</div>
     <div class="row" style="margin-top:14px"><button class="primary" onclick="doImport()">הוסף את המסומנים</button><button class="ghost" onclick="closeModal()">ביטול</button></div>`);
-  }catch(e){console.error(e);modal('<h2>ייבוא</h2><div class="err-box">לא הצלחתי לקרוא את רשימת השחקנים. בדקו הרשאות ב-Firestore.</div><div class="row" style="margin-top:12px"><button onclick="closeModal()">סגור</button></div>')}
+  }catch(e){const message=e?.code==='club-import-scope'?'אין לחשבון הרשאה לייבוא נתוני שחקנים. אפשר להוסיף שחקנים ידנית או לפנות למנהל המועדון.':'לא הצלחתי לקרוא רשימת שחקנים מהשרת. בדקו חיבור והרשאות או הוסיפו ידנית.';modal('<h2>ייבוא</h2><div class="err-box">'+esc(message)+'</div><div class="row" style="margin-top:12px"><button onclick="closeModal()">סגור</button></div>')}
 }
 function doImport(){let n=0;document.querySelectorAll('.pi:checked:not(:disabled)').forEach(c=>{if(hasName(c.dataset.name))return;S.players.push({id:uid(),name:c.dataset.name,club:c.dataset.club,seed:0,clubPlayerId:c.value});n++});closeModal();commit();toast(`נוספו ${n} שחקנים`)}
 
@@ -2533,11 +2570,11 @@ function installApp(){
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,signOut,setPersistence,browserLocalPersistence} from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
-import {getFirestore,initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,setDoc,getDoc,getDocs,query,orderBy,deleteDoc,runTransaction} from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
+import {getFirestore,initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,setDoc,getDoc,getDocs,getDocFromServer,getDocsFromServer,query,where,orderBy,deleteDoc,runTransaction} from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 const cfg={apiKey:"AIzaSyDhPiyIrP1zOu5bNSpsQDyXFgZBP6rV7vo",authDomain:"ttcmh-2a752.firebaseapp.com",projectId:"ttcmh-2a752",storageBucket:"ttcmh-2a752.firebasestorage.app",messagingSenderId:"198162387540",appId:"1:198162387540:web:f4c4728a39aed9468c13c1"};
 const app=initializeApp(cfg);const auth=getAuth(app);let db;try{db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})})}catch(e){db=getFirestore(app)}
 setPersistence(auth,browserLocalPersistence).catch(()=>{});
-window.FB={auth,db,onAuthStateChanged,signIn:(e,p)=>signInWithEmailAndPassword(auth,e,p),signOut:()=>signOut(auth),doc,collection,onSnapshot,setDoc,getDoc,getDocs,query,orderBy,deleteDoc,runTransaction};
+window.FB={auth,db,onAuthStateChanged,signIn:(e,p)=>signInWithEmailAndPassword(auth,e,p),signOut:()=>signOut(auth),doc,collection,onSnapshot,setDoc,getDoc,getDocs,getDocFromServer,getDocsFromServer,query,where,orderBy,deleteDoc,runTransaction};
 window.dispatchEvent(new Event('fb-ready'));
 </script>
 </body>
