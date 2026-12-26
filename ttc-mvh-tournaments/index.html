@@ -590,7 +590,7 @@ main{padding-left:max(var(--gut),env(safe-area-inset-left));padding-right:max(va
 /* ========================= STATE ========================= */
 const KEY='tenlishulchan.v1';
 // עדכון אוטומטי: מכשיר שמחזיק גרסה ישנה (אייקון במסך הבית, לשונית פתוחה) נטען מחדש לבד כשעולה גרסה חדשה, רק כשאין חלון פתוח
-const APP_VER='2c3029a';
+const APP_VER='a20c8e3';
 let verTag=null;
 // קודם בודקים רק את הכותרות (כמה בתים); את הדף כולו (230KB) מורידים רק כשהוא באמת השתנה
 function checkUpdate(){if(document.querySelector('#modal .modal'))return;fetch(location.pathname,{method:'HEAD',cache:'no-store'}).then(r=>{const tag=r.headers.get('etag')||r.headers.get('last-modified');if(tag&&tag===verTag)return;verTag=tag;fullCheck()}).catch(()=>{})}
@@ -2203,23 +2203,61 @@ const PHASE_NAMES={setup:'הגדרות',players:'רישום',draw:'הגרלה',l
 function progPhase(){if(sys()==='league')return lgTeamScore().done?'final':'league';if(canFinish())return 'final';if(S.koBuilt)return 'ko';if(S.matches.length)return 'live';if(S.groups.length&&sys()==='groups-ko')return 'draw';return S.players.length?'players':'setup'}
 function fmtDate(d){if(!d)return '';const x=new Date(d+'T12:00');if(isNaN(x))return d;const o={weekday:'long',day:'numeric',month:'long'};if(x.getFullYear()!==new Date().getFullYear())o.year='numeric';return x.toLocaleDateString('he-IL',o)}
 function tMeta(t){return [fmtDate(t.date),t.system==='league'?'משחק ליגה':`${t.playersCount||0} שחקנים`,PHASE_NAMES[t.phase]||''].filter(Boolean).join(' · ')}
+// היסטוריה היא סינון תצוגה בלבד: מצב התחרות, המזהים וקישורי הצפייה נשארים ללא שינוי.
+let listHistory=false;
+function validTournamentDate(date){
+  if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date))return false;
+  const d=new Date(date+'T00:00:00Z');
+  return !isNaN(d)&&d.toISOString().slice(0,10)===date;
+}
+function historyCutoff(today){
+  if(!validTournamentDate(today))return null;
+  const [year,month,day]=today.split('-').map(Number);
+  const prior=new Date(Date.UTC(year,month-2,1));
+  const max=new Date(Date.UTC(prior.getUTCFullYear(),prior.getUTCMonth()+1,0)).getUTCDate();
+  prior.setUTCDate(Math.min(day,max));
+  return prior.toISOString().slice(0,10);
+}
+function splitTournaments(list,today){
+  const cutoff=historyCutoff(today);
+  const history=[],current=[];
+  for(const t of list){
+    const old=!!cutoff&&validTournamentDate(t.date)&&t.date<cutoff;
+    if(old)history.push(t);
+    // תחרות שרצה (כולל מפגש ליגה פתוח) לא נעלמת מהמסך הראשי גם אם מועדּה ישן.
+    if(!old||['live','ko','league'].includes(t.phase))current.push(t);
+  }
+  return {current,history};
+}
 // התחרות שמוצגת בגדול: זו שרצה עכשיו, אחרת הקרובה שעוד לא הסתיימה
-function heroTournament(){
-  const open=LIST.filter(t=>t.phase!=='final');
+function heroTournament(list=LIST){
+  const open=list.filter(t=>t.phase!=='final');
   const running=open.find(t=>t.phase==='live'||t.phase==='ko');if(running)return running;
   const today=todayIL();
   const up=open.filter(t=>(t.date||'')>=today).sort((a,b)=>(a.date||'').localeCompare(b.date||''));
   return up[0]||open[0]||null;
 }
+function tournamentRows(list){
+  return `<ul class="tlist">${list.map(t=>`<li data-tid="${esc(t.id)}"><div><div class="tn">${esc(t.name||'ללא שם')}</div><div class="tm">${esc(tMeta(t))}</div></div><span class="chev">‹</span></li>`).join('')}</ul>`;
+}
 function renderList(app){
-  const hero=heroTournament();const rest=LIST.filter(t=>t!==hero);
-  const running=hero&&(hero.phase==='live'||hero.phase==='ko');
-  app.innerHTML=`<h1 style="margin-bottom:16px">התחרויות שלנו</h1>
-  ${syncErr?`<div class="err-box" style="margin-bottom:14px"><b>אין גישה לענן.</b> תחרויות שנוצרו במכשיר הזה עדיין עובדות ונשמרות מקומית, אבל לא נראות במכשירים אחרים. <button style="margin-top:8px" onclick="diagnostics()">בדיקה ותיקון</button></div>`:''}
-  ${hero?`<div class="hero"><div class="lbl">${running?'התחרות שרצה עכשיו':'התחרות הקרובה'}</div><h2>${esc(hero.name||'ללא שם')}</h2><div class="meta">${esc(tMeta(hero))}</div><button class="primary big" data-tid="${esc(hero.id)}">כניסה לתחרות</button></div>`:''}
-  ${rest.length?`${hero?'<div class="list-h">תחרויות נוספות</div>':''}<ul class="tlist">${rest.map(t=>`<li data-tid="${esc(t.id)}"><div><div class="tn">${esc(t.name||'ללא שם')}</div><div class="tm">${esc(tMeta(t))}</div></div><span class="chev">‹</span></li>`).join('')}</ul>`:''}
-  ${LIST.length?'':`<div class="card muted" style="margin-bottom:14px">עדיין אין תחרויות. תחרות חדשה לוקחת דקה.</div>`}
-  <div class="row" style="margin-top:18px"><button class="${LIST.length?'outline':'primary'} big" style="flex:1 1 200px" onclick="newTournament()">+ תחרות חדשה</button><button class="outline big" style="flex:1 1 200px" onclick="newTournament('league')">+ משחק ליגה</button></div>`;
+  const {current,history}=splitTournaments(LIST,todayIL());
+  const warning=syncErr?`<div class="err-box" style="margin-bottom:14px"><b>אין גישה לענן.</b> תחרויות שנוצרו במכשיר הזה עדיין עובדות ונשמרות מקומית, אבל לא נראות במכשירים אחרים. <button style="margin-top:8px" onclick="diagnostics()">בדיקה ותיקון</button></div>`:'';
+  if(listHistory){
+    app.innerHTML=`<h1 style="margin-bottom:16px">היסטוריית תחרויות</h1>${warning}
+    <button class="outline big" data-list-view="current" style="margin-bottom:14px">‹ חזרה לתחרויות</button>
+    ${history.length?tournamentRows(history):'<div class="card muted">אין תחרויות בהיסטוריה עדיין.</div>'}`;
+  }else{
+    const hero=heroTournament(current),rest=current.filter(t=>t!==hero);
+    const running=hero&&(hero.phase==='live'||hero.phase==='ko');
+    app.innerHTML=`<h1 style="margin-bottom:16px">התחרויות שלנו</h1>${warning}
+    <button class="outline big" data-list-view="history" style="margin-bottom:14px">היסטוריית תחרויות (${history.length})</button>
+    ${hero?`<div class="hero"><div class="lbl">${running?'התחרות שרצה עכשיו':'התחרות הקרובה'}</div><h2>${esc(hero.name||'ללא שם')}</h2><div class="meta">${esc(tMeta(hero))}</div><button class="primary big" data-tid="${esc(hero.id)}">כניסה לתחרות</button></div>`:''}
+    ${rest.length?`${hero?'<div class="list-h">תחרויות נוספות</div>':''}${tournamentRows(rest)}`:''}
+    ${current.length?'':`<div class="card muted" style="margin-bottom:14px">${history.length?'אין תחרויות אחרונות.':'עדיין אין תחרויות. תחרות חדשה לוקחת דקה.'}</div>`}
+    <div class="row" style="margin-top:18px"><button class="${current.length?'outline':'primary'} big" style="flex:1 1 200px" onclick="newTournament()">+ תחרות חדשה</button><button class="outline big" style="flex:1 1 200px" onclick="newTournament('league')">+ משחק ליגה</button></div>`;
+  }
+  app.querySelectorAll('[data-list-view]').forEach(el=>el.addEventListener('click',()=>{listHistory=el.dataset.listView==='history';renderList(app)}));
   // בלי onclick עם מזהה בתוך המחרוזת: המזהה נקרא מ-data-* (dataset), כך ששם או מזהה זדוני לא יכול להריץ קוד.
   app.querySelectorAll('[data-tid]').forEach(el=>el.addEventListener('click',()=>openTournament(el.dataset.tid)));
 }
